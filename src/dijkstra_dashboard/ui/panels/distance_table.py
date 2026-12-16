@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dijkstra_dashboard.ui.formatting import format_distance as _fmt
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QAbstractItemView, QHeaderView, QTableWidget, QTableWidgetItem
@@ -14,14 +15,6 @@ _DISTANCE_HEADERS = {"bfs": "Distance (hops)", "astar": "g (tentative)"}
 HIGHLIGHT_ALPHA = 46   # current-row wash
 FLASH_ALPHA = 130      # changed-cell flash
 FLASH_MS = 300
-
-
-def _fmt(value) -> str:
-    if value is None or value == INF:
-        return "∞"
-    if float(value).is_integer():
-        return str(int(value))
-    return f"{value:g}"
 
 
 def _distance_header(algorithm) -> str:

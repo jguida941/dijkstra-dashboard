@@ -1,3 +1,4 @@
+from dijkstra_dashboard.ui.formatting import format_distance
 from PyQt6 import sip
 from PyQt6.QtWidgets import QGraphicsView, QGraphicsScene, QPushButton, QWidget, QInputDialog, QGraphicsSimpleTextItem, QSizePolicy
 from PyQt6.QtCore import QEvent, Qt, QPointF, QTimer, pyqtSignal
@@ -19,14 +20,6 @@ ZOOM_OVERLAY_GAP = 5
 ZOOM_BUTTON_WIDTH = 30
 ZOOM_BUTTON_HEIGHT = 30
 ZOOM_RESET_WIDTH = 50
-
-
-def format_distance(value):
-    if value == INF:
-        return "∞"
-    if float(value).is_integer():
-        return str(int(value))
-    return f"{value:g}"
 
 
 class GraphView(QGraphicsView):

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 
+from dijkstra_dashboard.ui.formatting import format_distance as _format_weight
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import (
     QBrush,
@@ -14,13 +15,6 @@ from PyQt6.QtGui import (
 from PyQt6.QtWidgets import QGraphicsItem, QGraphicsPathItem
 
 from dijkstra_dashboard.ui.theme import EDGE_STATE_ALIASES, EdgeStyle, current_theme, lerp_color
-
-
-def _format_weight(value):
-    """Trim integral floats for chip display: 5.0 → '5', 2.5 → '2.5'."""
-    if float(value).is_integer():
-        return str(int(value))
-    return f"{value:g}"
 
 
 class WeightChip(QGraphicsItem):
