@@ -23,6 +23,8 @@ def _distance_header(algorithm) -> str:
 
 def _state_text(frame, node_id) -> str:
     """Mirror the node-precedence from the view design, as display text."""
+    if frame.out_of_range(node_id):
+        return "cost out of range"
     distance = frame.distances.get(node_id, INF)
     if frame.is_final and frame.path and node_id in frame.path:
         return "final"
@@ -97,7 +99,8 @@ class DistanceTable(QTableWidget):
             distance = frame.distances.get(node_id, INF)
             prev_id = frame.prev.get(node_id)
             prev_text = label_of(prev_id) if prev_id is not None else "—"
-            texts = (_fmt(distance), prev_text, _state_text(frame, node_id))
+            label = "overflow" if frame.out_of_range(node_id) else _fmt(distance)
+            texts = (label, prev_text, _state_text(frame, node_id))
             for offset, text in enumerate(texts):
                 col = offset + 1
                 self._ensure_item(row, col).setText(text)

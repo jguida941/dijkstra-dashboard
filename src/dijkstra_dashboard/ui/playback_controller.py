@@ -25,6 +25,13 @@ class RenderFrame:
     path: tuple[str, ...]
     forward_step: bool
 
+    def reached(self, node: str) -> bool:
+        # A predecessor survives even if its cost exceeds the display range.
+        return node in self.prev or self.distances.get(node, float("inf")) < float("inf")
+
+    def out_of_range(self, node: str) -> bool:
+        return node in self.prev and self.distances.get(node) == float("inf")
+
 
 class PlaybackController(QObject):
     run_loaded = pyqtSignal(object)

@@ -17,7 +17,15 @@ The four algorithms run on the same graph and emit steps that the inspector can 
 
 **Bellman–Ford** relaxes every edge for up to `|V| − 1` passes, where `|V|` is the number of nodes. It processes undirected edges in both directions and stops early if a pass changes nothing. If an edge from a reachable node can still improve in the final check, the app reports a negative cycle.
 
-**A\*** orders nodes by `f = g + h`. Here `g` is the known cost from the start, and `h` is the straight-line distance to the target multiplied by a scale factor. The implementation takes the smallest ratio of weight to geometric length among edges with nonzero length. The scaled distance gives a consistent lower bound on remaining cost, so A\* returns an optimal path and can settle fewer nodes. A zero scale removes the geometric guidance.
+**A\*** chooses the smallest priority `f = g + h` from a heap. The known route to a node costs `g`. The estimate `h` is its straight-line distance to the target multiplied by a scale chosen for this search. Moving a node can change the order of visits. Edge weights determine the cost of a route.
+
+For example, an edge that moves 2 units closer to the target and costs 3 limits the scale to 1.5. An edge that moves sideways or away from the target imposes no limit in that direction. For undirected edges, both directions count. The search uses the smallest such limit, even for very small movements. If there is no usable limit, the scale is zero.
+
+This makes the estimate **consistent**. On every edge from u to v, the estimate can fall by at most the edge weight. Since the target estimate is zero, the search can stop when the target is settled. The algorithm calculates one distance per node and uses the same values to bound the scale and order the queue. It keeps the scale as a ratio for comparisons. If the layout cannot provide finite distances or the scale cannot be displayed as a positive finite number, the search runs without geometric guidance.
+
+Graph weights are stored as floating-point numbers. A\* compares their sums in exact common units and rounds only for display and result fields. Different totals can round to the same number, so the inspector can show an improvement even when a label stays the same. Dijkstra and Bellman–Ford currently round after each addition and can disagree on very close routes. If the shortest cost rounds to infinity, A\* reports a range error. A sum just above the largest finite float may still round to that value. A side node whose cost overflows remains reachable.
+
+Preparation takes O(V + E) arithmetic operations. Each improved route adds a heap entry. Old entries are skipped after settlement. The search uses O((V + E) log(E + 2)) operations and O(V + E) space before playback and path reconstruction. Execution time depends on integer size and the number of distinct weights. In a snapshot, `frontier` lists all unsettled nodes. The heap contains pending entries for discovered nodes and can include older entries for nodes already settled.
 
 ## Architecture
 

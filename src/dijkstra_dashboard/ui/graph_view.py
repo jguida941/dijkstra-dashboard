@@ -1162,10 +1162,10 @@ class GraphView(QGraphicsView):
         # Badges reflect final distances for every node (never animated).
         for node_id, node_item in self.nodes.items():
             distance = frame.distances.get(node_id, INF)
-            node_item.set_distance_text(format_distance(distance))
+            node_item.set_distance_text("overflow" if frame.out_of_range(node_id) else format_distance(distance))
             node_item.set_badge_emphasis(False)
             if node_id not in final_node_ids:
-                node_item.set_state("not_in_path" if distance < INF else "default")
+                node_item.set_state("not_in_path" if frame.reached(node_id) else "default")
 
         tree_items = self._items_for(frame.tree_edges)
         considered_items = self._items_for(frame.considered_edges) - tree_items
@@ -1204,19 +1204,19 @@ class GraphView(QGraphicsView):
             elif frame.is_final and frame.path:
                 # Final target view has three tiers: answer path, searched but
                 # not in the answer, and untouched.
-                state = "not_in_path" if distance < INF else "default"
+                state = "not_in_path" if frame.reached(node_id) else "default"
             elif frame.is_final:
-                state = "unreachable" if distance == INF else "not_in_path"
+                state = "not_in_path" if frame.reached(node_id) else "unreachable"
             elif node_id == frame.current:
                 state = "current"
             elif node_id in visited:
                 state = "visited"
-            elif distance < INF:
+            elif frame.reached(node_id):
                 state = "frontier"
             else:
                 state = "default"
             node_item.set_state(state)
-            node_item.set_distance_text(format_distance(distance))
+            node_item.set_distance_text("overflow" if frame.out_of_range(node_id) else format_distance(distance))
             node_item.set_badge_emphasis(False)
 
     def _render_edges(self, frame):
@@ -1243,9 +1243,7 @@ class GraphView(QGraphicsView):
                 else:
                     state = "default"
             elif frame.is_final:
-                start_distance = frame.distances.get(edge_item.start_node.node_id, INF)
-                end_distance = frame.distances.get(edge_item.end_node.node_id, INF)
-                if start_distance == INF and end_distance == INF:
+                if not (frame.reached(edge_item.start_node.node_id) or frame.reached(edge_item.end_node.node_id)):
                     state = "unreachable"
                 else:
                     state = "not_in_path"

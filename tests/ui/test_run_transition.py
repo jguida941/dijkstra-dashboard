@@ -59,3 +59,33 @@ def test_successful_run_loads_table(qapp):
         assert w.notice_label.isHidden() and w.inspector.table.rowCount() == 4
     finally:
         w.close()
+
+
+def test_large_side(qapp):
+    w = _window("B")
+    try:
+        _run(w, "astar")
+        table = w.inspector.table
+        rows = {table.item(i, 0).text(): table.item(i, 3).text() for i in range(table.rowCount())}
+        assert rows["T"] == "unreachable"
+        assert rows["B"] == "cost out of range" and w.graph_view.nodes["B"]._state != "unreachable", str(rows)
+        assert w.graph_view.nodes["B"].badge.text() == "overflow"
+    finally:
+        w.close()
+
+
+def test_range_error_clears_previous_run(qapp):
+    w = _window("T")
+    try:
+        _run(w, "bfs")
+        assert w.playback.is_loaded and w.controls_panel.timeline_slider.isEnabled()
+        _run(w, "astar")
+        assert not w.playback.is_loaded and "range" in w.notice_label.text() and not w.notice_label.isHidden()
+        assert not w.controls_panel.timeline_slider.isEnabled() and w.inspector.table.rowCount() == 0, (
+            "old answer"
+        )
+        _run(w, "bfs")
+        assert w.playback.is_loaded and w.controls_panel.timeline_slider.isEnabled()
+        assert w.notice_label.isHidden(), "previous error still visible"
+    finally:
+        w.close()
