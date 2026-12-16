@@ -23,7 +23,7 @@ class WeightChip(QGraphicsItem):
     def __init__(self, text, edge):
         super().__init__()
         self.edge = edge
-        self._text = str(text)
+        self._text = ""
         self._style = current_theme().edge_style("default")
         self._accent = current_theme().accent
         self._font_scale = 1.0
@@ -34,6 +34,7 @@ class WeightChip(QGraphicsItem):
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable, True)
         # Keep long weight labels above the edge and below editable nodes.
         self.setZValue(1.5)
+        self.set_text(text)
 
     def set_flash(self, color: str | None) -> None:
         """Temporary label-color override (the travel effect passing by)."""
@@ -80,6 +81,11 @@ class WeightChip(QGraphicsItem):
 
     def set_text(self, text):
         text = str(text)
+        # Distinct weights can share a short caption. Refresh the full value
+        # even when the displayed approximation does not change.
+        self.setToolTip(text)
+        if len(text) > 10:
+            text = f"≈{float(text):.4g}"
         if text == self._text:
             return
         self.prepareGeometryChange()
@@ -142,6 +148,7 @@ class GraphEdge(QGraphicsPathItem):
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable, True)
 
         self.label = WeightChip(_format_weight(weight), self)
+        self.setToolTip(self.label.toolTip())
 
         self._apply_style(self._style)
         self.update_position()
@@ -169,8 +176,8 @@ class GraphEdge(QGraphicsPathItem):
         return QPainterPath(self._curve_path)
 
     def update_position(self):
-        start_pos = self.start_node.pos()
-        end_pos = self.end_node.pos()
+        start_pos = self.start_node.scenePos()
+        end_pos = self.end_node.scenePos()
 
         direction = end_pos - start_pos
         length = math.hypot(direction.x(), direction.y())
@@ -321,6 +328,7 @@ class GraphEdge(QGraphicsPathItem):
     def set_weight(self, weight):
         self.weight = weight
         self.label.set_text(_format_weight(weight))
+        self.setToolTip(self.label.toolTip())
         self.update_position()
 
     def _apply_style(self, style: EdgeStyle):
@@ -396,14 +404,17 @@ class GraphEdge(QGraphicsPathItem):
         arrow_path.closeSubpath()
         return arrow_path
 
-    def _position_label(self, center, fallback_normal):
+    def _position_label(self, center, normal):
+        self._label_center = center
+        self._label_normal = normal
+        self.place_label()
+
+    def place_label(self, occupied=None):
+        """Prefer the original edge anchor. Try nearby slots if a node covers it."""
+        center = self._label_center
         text_rect = self.label.boundingRect()
         label_x = center.x()
         label_y = center.y()
-
-        if text_rect.width() == 0 and text_rect.height() == 0:
-            label_x += fallback_normal.x() * 15
-            label_y += fallback_normal.y() * 15
 
         scene = self.scene()
         if scene:
@@ -416,7 +427,15 @@ class GraphEdge(QGraphicsPathItem):
             min_y = scene_rect.top() + padding + half_height
             max_y = scene_rect.bottom() - padding - half_height
 
-            label_x = max(min_x, min(label_x, max_x))
-            label_y = max(min_y, min(label_y, max_y))
+            for step in range(4):
+                point = center + self._label_normal * (step * (text_rect.height() + 4))
+                x = max(min_x, min(point.x(), max_x))
+                y = max(min_y, min(point.y(), max_y))
+                if step == 0:
+                    label_x, label_y = x, y
+                area = text_rect.translated(x, y)
+                if occupied is None or not occupied.intersects(area.toAlignedRect()):
+                    label_x, label_y = x, y
+                    break
 
         self.label.setPos(label_x, label_y)

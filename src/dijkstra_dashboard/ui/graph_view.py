@@ -2,7 +2,7 @@ from dijkstra_dashboard.ui.formatting import format_distance
 from PyQt6 import sip
 from PyQt6.QtWidgets import QGraphicsView, QGraphicsScene, QPushButton, QWidget, QInputDialog, QGraphicsSimpleTextItem, QSizePolicy
 from PyQt6.QtCore import QEvent, Qt, QPointF, QTimer, pyqtSignal
-from PyQt6.QtGui import QBrush, QColor, QLinearGradient, QPen, QResizeEvent
+from PyQt6.QtGui import QBrush, QColor, QLinearGradient, QPen, QResizeEvent, QTransform, QRegion
 from .graph_node import GraphNode
 from .graph_edge import GraphEdge, WeightChip
 from .animations import AnimationCoordinator
@@ -95,8 +95,90 @@ class GraphView(QGraphicsView):
 
         get_theme_manager().theme_changed.connect(self._on_theme_changed)
 
+        self.graph_changed.connect(self._arrange_canvas)
+
         # Setup the graph
         self.setup_graph()
+
+    def _arrange_canvas(self):
+        """Separate obscured node centers in the view only.
+
+        Keep item.pos() in graph coordinates. Edges and hit testing use
+        scenePos(), which also includes the temporary display offset.
+        """
+        groups = []
+        occupied = QRegion()
+        for node in self.nodes.values():
+            point = node.pos()
+            for group in groups:
+                delta = point - group[0].pos()
+                if math.hypot(delta.x(), delta.y()) <= node.rect().width():
+                    group.append(node)
+                    break
+            else:
+                groups.append([node])
+            occupied += node.boundingRect().translated(point).toAlignedRect()
+
+        changed = set()
+        for group in groups:
+            if len(group) < 2:
+                item = group[0]
+                if not item.transform().isIdentity():
+                    changed.add(item)
+                    item.resetTransform()
+                    item.setToolTip("")
+                continue
+            # Reserve real positions first. Try nearby directions before
+            # placing a projected node over another node.
+            radius = max(100.0, 18.0 * len(group))
+            start = 0 if len(group) == 2 else -math.pi / 2
+            for i, node in enumerate(group):
+                angle = start + math.tau * i / len(group)
+                for turn in range(12):
+                    direction = angle + turn * math.tau / 12
+                    dx = radius * math.cos(direction)
+                    dy = radius * math.sin(direction)
+                    box = node.boundingRect().translated(node.pos()).translated(dx, dy)
+                    if not occupied.intersects(box.toAlignedRect()):
+                        break
+                occupied += box.toAlignedRect()
+                node.setTransform(QTransform.fromTranslate(dx, dy))
+                node.setToolTip("Overlapping positions shown apart. Stored coordinates are unchanged.")
+                changed.add(node)
+
+        # Use the same visible endpoints for curves on load, drag and Undo.
+        # Recomputing from saved coordinates here could flip a weight onto
+        # a different edge after a graph snapshot is restored.
+        if self.nodes:
+            points = [node.scenePos() for node in self.nodes.values()]
+            center = sum(points, QPointF()) / len(points)
+            for (u, v), edge in self.edges.items():
+                sign, offset = 1, 8
+                if edge.directed:
+                    start, end = edge.start_node.scenePos(), edge.end_node.scenePos()
+                    delta = end - start
+                    if (v, u) in self.edges:
+                        # Reverse edges have opposite normals.
+                        offset = max(20, min(35, math.hypot(delta.x(), delta.y()) * 0.12))
+                    else:
+                        normal = QPointF(delta.y(), -delta.x())
+                        if QPointF.dotProduct(normal, center - (start + end) / 2) > 0:
+                            sign = -1
+                if (edge.start_node in changed or edge.end_node in changed
+                        or (edge.curve_sign, edge.curve_offset) != (sign, offset)):
+                    edge.curve_sign, edge.curve_offset = sign, offset
+                    edge.update_position()
+        self._place_weight_labels()
+
+    def _place_weight_labels(self):
+        # Keep collision checks local to the boxes that can obscure text.
+        # Asking the scene about every chip would also visit edge paths.
+        occupied = QRegion()
+        for node in self.nodes.values():
+            occupied += node.sceneBoundingRect().toAlignedRect()
+        for edge in self.edges.values():
+            edge.place_label(occupied)
+            occupied += edge.label.sceneBoundingRect().toAlignedRect()
 
     def set_label_scale(self, scale):
         scale = max(1.0, min(1.6, float(scale)))
@@ -104,6 +186,7 @@ class GraphView(QGraphicsView):
             return
         self._label_scale = scale
         self._apply_label_scale()
+        self._place_weight_labels()
 
     def _apply_label_scale(self):
         for node in self.nodes.values():
@@ -193,6 +276,7 @@ class GraphView(QGraphicsView):
             node.refresh_theme()
         for edge in self.edges.values():
             edge.refresh_theme()
+        self._place_weight_labels()
 
     def zoom_in(self):
         # Snap any in-flight ease first so every click advances one full step
@@ -313,8 +397,6 @@ class GraphView(QGraphicsView):
         # Re-apply the canvas gradient and re-anchor the zoom overlay bottom-right.
         self._apply_canvas_bg(current_theme())
         self._anchor_zoom_overlay()
-        for edge in self.edges.values():
-            edge.update_position()
 
     def _item_at_event(self, event):
         item = self.itemAt(event.position().toPoint())
@@ -465,6 +547,14 @@ class GraphView(QGraphicsView):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
+        # Commit an actual drag at its visible drop point. A click alone
+        # must never copy the display offset into the saved graph.
+        if event.button() == Qt.MouseButton.LeftButton and self._drag_node is not None:
+            for item in self._drag_nodes or [self._drag_node]:
+                if self._drag_moved(item) and not item.transform().isIdentity():
+                    drop = item.scenePos()
+                    item.resetTransform()
+                    item.setPos(drop)
         if event.button() == Qt.MouseButton.LeftButton and self._drag_nodes:
             nodes = list(self._drag_nodes)
             self._finish_group_drag()
@@ -603,56 +693,13 @@ class GraphView(QGraphicsView):
             self.nodes[node.id] = node_item
             self.scene.addItem(node_item)
 
-        # Add edges
-        if self.graph.directed:
-            edge_pairs = {(edge.start, edge.end) for edge in self.graph.edges()}
-            if self.graph.nodes():
-                centroid_x = sum(node.x for node in self.graph.nodes()) / len(self.graph.nodes())
-                centroid_y = sum(node.y for node in self.graph.nodes()) / len(self.graph.nodes())
-            else:
-                centroid_x = 0.0
-                centroid_y = 0.0
-            for edge in self.graph.edges():
-                has_reverse = (edge.end, edge.start) in edge_pairs
-                if has_reverse:
-                    start_pos = self.nodes[edge.start].pos()
-                    end_pos = self.nodes[edge.end].pos()
-                    distance = math.hypot(end_pos.x() - start_pos.x(), end_pos.y() - start_pos.y())
-                    # Use the same sign; reversed normals automatically curve the other way.
-                    sign = 1
-                    # Tighter curves - just enough to separate bidirectional edges
-                    curve_offset = max(20, min(35, distance * 0.12))
-                else:
-                    start_pos = self.nodes[edge.start].pos()
-                    end_pos = self.nodes[edge.end].pos()
-                    mid = (start_pos + end_pos) / 2
-                    normal = QPointF(end_pos.y() - start_pos.y(), start_pos.x() - end_pos.x())
-                    to_center = QPointF(centroid_x - mid.x(), centroid_y - mid.y())
-                    if normal.x() * to_center.x() + normal.y() * to_center.y() > 0:
-                        sign = -1
-                    else:
-                        sign = 1
-                    curve_offset = 8  # Subtle curve for single direction
-                edge_item = GraphEdge(
-                    self.nodes[edge.start],
-                    self.nodes[edge.end],
-                    edge.weight,
-                    directed=True,
-                    curve_sign=sign,
-                    curve_offset=curve_offset,
-                )
-                self.edges[(edge.start, edge.end)] = edge_item
-                self.scene.addItem(edge_item)
-        else:
-            for edge in self.graph.edges():
-                edge_item = GraphEdge(
-                    self.nodes[edge.start],
-                    self.nodes[edge.end],
-                    edge.weight,
-                    directed=False,
-                )
-                self.edges[self._edge_key(edge.start, edge.end)] = edge_item
-                self.scene.addItem(edge_item)
+        for edge in self.graph.edges():
+            edge_item = GraphEdge(
+                self.nodes[edge.start], self.nodes[edge.end], edge.weight,
+                directed=self.graph.directed,
+            )
+            self.edges[self._edge_key(edge.start, edge.end)] = edge_item
+            self.scene.addItem(edge_item)
 
         self._apply_label_scale()
         self.graph_changed.emit()
@@ -1316,8 +1363,8 @@ class GraphView(QGraphicsView):
                         item.setPos(QPointF(x, y))
             finally:
                 self._suspend_snap = False
-            self.fit_to_content()
             self.graph_changed.emit()
+            self.fit_to_content()
             self._commit_mutation("Apply layout")
             return
 
@@ -1340,8 +1387,8 @@ class GraphView(QGraphicsView):
             completed["done"] = True
             # Re-enable snapping only after the exact final positions have landed.
             self._suspend_snap = False
-            self.fit_to_content()
             self.graph_changed.emit()
+            self.fit_to_content()
             self._commit_mutation("Apply layout")
 
         def apply(progress):

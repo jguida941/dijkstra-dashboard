@@ -38,6 +38,10 @@ The **Help → Controls** dialog also lists editing gestures and shortcuts.
 
 Turn on **Directed** to draw an edge from the first node you select to the second. Add a reverse edge for two-way travel with different weights. Undo and redo cover adding, deleting, renaming, changing weights, moving nodes, applying layouts, and toggling direction. One drag counts as one edit.
 
+Long edge weights appear with **≈** and up to four significant digits. Hover over the weight or its edge to read the full stored value, even before running a search. Double-click the weight to edit it.
+
+When nodes overlap, the canvas can show them apart so you can select them individually. Hover over a displaced node to see the explanation. Opening a graph, zooming and fitting leave the coordinates used for search and saving unchanged. Dragging a node moves it to the drop position. In a crowded graph, you may still need to move nodes to make room for every label.
+
 ## Graph files, layouts, and export
 
 | Task | Where to go |
