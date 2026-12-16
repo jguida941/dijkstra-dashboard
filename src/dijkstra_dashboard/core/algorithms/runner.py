@@ -61,7 +61,8 @@ def build_paths(prev: dict[str, str], start: str,
                 distances: dict[str, float]) -> dict[str, list[str]]:
     paths: dict[str, list[str]] = {}
     for node, dist in distances.items():
-        if dist == float("inf"):
+        # A reached vertex can have a cost outside the float range.
+        if dist == float("inf") and node not in prev:
             paths[node] = []
             continue
         path = [node]

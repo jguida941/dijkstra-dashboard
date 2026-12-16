@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from heapq import heappop, heappush
 from typing import Iterable
 
 from .base import AlgorithmParam, AlgorithmResult, AlgorithmSpec, AlgorithmStep, PathfindingAlgorithm
@@ -25,16 +26,16 @@ class AStarAlgorithm(PathfindingAlgorithm):
         "function a_star(graph, start, target):",
         "  for each node v: g[v] = ∞",
         "  g[start] = 0",
-        "  open = all nodes  (keyed by f = g + h)",
+        "  open = {start}  (ordered by f = g + h)",
         "  while open is not empty:",
         "    u = open node with smallest f = g + h",
-        "    if g[u] = ∞: break",
+        "    if u is settled: continue",
         "    settle u  (remove from open)",
         "    if u = target: break",
         "    for each edge (u, v, weight):",
         "      if v is settled: skip edge",
         "      if g[u] + weight < g[v]:",
-        "        g[v] = g[u] + weight; prev[v] = u",
+        "        g[v] = g[u] + weight; prev[v] = u; queue v",
         "      else: keep g[v]  (no improvement)",
         "  return g, prev",
     ]
@@ -44,45 +45,52 @@ class AStarAlgorithm(PathfindingAlgorithm):
         ("skip", "visited"): [10],
         ("skip", "worse"): [11, 13],
         ("final", "target_found"): [8, 14],
-        ("final", "unreachable"): [6, 14],
+        ("final", "unreachable"): [4, 14],
         ("final", None): [14],
     }
 
-    def _validate_graph(self, graph: Graph) -> None:
-        for edge in graph.edges():
+    @staticmethod
+    def _prepare(
+        graph: Graph, target: str
+    ) -> tuple[int, dict[float, int], dict[str, int], float]:
+        """Bound the change in distance to this target across each edge.
+
+        For h(v) = c * radius(v), consistency requires c * (radius(u) -
+        radius(v)) <= weight(u, v). Only a positive decrease constrains c.
+        Keep the limiting ratio as integers so even rounded radii are safe.
+        """
+        edges = graph.edges()
+        goal = graph.get_node_position(target)
+        radius = {node.id: math.dist((node.x, node.y), goal) for node in graph.nodes()}
+        if not all(map(math.isfinite, radius.values())):
+            radius = dict.fromkeys(radius, 0.0)
+
+        weights = {e.weight for e in edges}
+        unit, ticks = _units(weights | set(radius.values()))
+        distance = {node: ticks[r] for node, r in radius.items()}
+        numerator, denominator = 0, 0
+        for edge in edges:
             if edge.weight < 0:
                 raise AlgorithmError("A* does not support negative weights.")
+            drop = distance[edge.start] - distance[edge.end]
+            if not graph.directed:
+                drop = abs(drop)
+            weight = ticks[edge.weight]
+            if drop > 0 and (not denominator or weight * denominator < numerator * drop):
+                numerator, denominator = weight, drop
 
-    def _euclid(self, graph: Graph, a: str, b: str) -> float:
-        ax, ay = graph.get_node_position(a)
-        bx, by = graph.get_node_position(b)
-        return math.hypot(ax - bx, ay - by)
+        scale = _display(numerator, denominator) if denominator else 0.0
+        if not scale or not math.isfinite(scale):
+            return unit, ticks, dict.fromkeys(radius, 0), 0.0
 
-    def _heuristic_scale(self, graph: Graph) -> float:
-        """Largest c keeping h admissible+consistent: min weight/euclidean over edges."""
-        ratios: list[float] = []
-        for start, end, weight in graph.get_edges():
-            length = self._euclid(graph, start, end)
-            if length > 1e-9:
-                ratios.append(weight / length)
-        if not ratios:
-            return 0.0
-        scale = min(ratios)
-        if scale < 0:
-            return 0.0
-        return scale
+        # Share the denominator between g and h. No rounded quotient enters the queue.
+        cost = {w: ticks[w] * denominator for w in weights}
+        h = {node: r * numerator for node, r in distance.items()}
+        return unit * denominator, cost, h, scale
 
     def solve(self, graph: Graph, params: dict) -> AlgorithmResult:
-        start = params.get("start")
-        if start is None:
-            raise AlgorithmError("Missing required parameter: start")
-        if params.get("target") is None:
-            raise AlgorithmError("A* requires a target.")
-
-        self._validate_graph(graph)
-
         steps = list(self.iter_steps(graph, params))
-        return result_from_steps(steps, graph.get_nodes(), start, params["target"], "single_path")
+        return result_from_steps(steps, graph.get_nodes(), params["start"], params["target"], "single_path")
 
     def iter_steps(self, graph: Graph, params: dict,
                    mode: str = "delta") -> Iterable[AlgorithmStep]:
@@ -93,8 +101,6 @@ class AStarAlgorithm(PathfindingAlgorithm):
         if target is None:
             raise AlgorithmError("A* requires a target.")
 
-        self._validate_graph(graph)
-
         adjacency = graph.to_adjacency_dict()
         if start not in adjacency:
             raise AlgorithmError(f"Start node '{start}' not found.")
@@ -104,26 +110,28 @@ class AStarAlgorithm(PathfindingAlgorithm):
             # past the UI's AlgorithmError handler.
             raise AlgorithmError(f"Target node '{target}' not found.")
 
-        scale = self._heuristic_scale(graph)
+        unit, cost, h, scale = self._prepare(graph, target)
 
-        def h(node: str) -> float:
-            return scale * self._euclid(graph, node, target)
+        unvisited = set(adjacency)
+        g: dict[str, int] = {start: 0}
+        # Lower priorities replace older entries lazily. Each node settles once.
+        queue = [(h[start], start != target, h[start], start)]
 
-        unvisited = set(adjacency.keys())
-        g = {node: float("inf") for node in adjacency}
-        prev: dict[str, str] = {}
-        g[start] = 0.0
+        def distance(node: str) -> float:
+            return _display(g[node], unit) if node in g else math.inf
 
-        while unvisited:
-            current, current_g = self._select_current(unvisited, g, h, target)
-            if current is None or current_g == float("inf"):
-                break
+        while queue:
+            priority, _, estimate, current = heappop(queue)
+            if current not in unvisited:
+                continue
             unvisited.remove(current)
+            current_g = g[current]
+            if current == target and not math.isfinite(distance(current)):
+                raise AlgorithmError("Shortest path cost exceeds the floating-point range.")
 
-            h_value = h(current)
-            payload = {"h": h_value, "f": current_g + h_value}
+            payload = {"h": _display(estimate, unit), "f": _display(priority, unit)}
             if mode == "snapshot":
-                payload["distances"] = dict(g)
+                payload["distances"] = {v: distance(v) for v in adjacency}
                 payload["frontier"] = list(unvisited)
 
             yield {
@@ -131,7 +139,7 @@ class AStarAlgorithm(PathfindingAlgorithm):
                 "node": current,
                 "edge": None,
                 "old_distance": None,
-                "new_distance": current_g,
+                "new_distance": distance(current),
                 "payload": payload,
             }
 
@@ -139,43 +147,30 @@ class AStarAlgorithm(PathfindingAlgorithm):
                 break
 
             for neighbor, weight in adjacency[current]:
-                new_g = g[current] + weight
+                new_g = current_g + cost[weight]
+                old = distance(neighbor)
+                kind = "skip"
                 if neighbor not in unvisited:
-                    yield {
-                        "kind": "skip",
-                        "node": neighbor,
-                        "edge": (current, neighbor),
-                        "old_distance": g[neighbor],
-                        "new_distance": new_g,
-                        "payload": {"reason": "visited"},
-                    }
-                    continue
-                if new_g < g[neighbor]:
-                    old_g = g[neighbor]
-                    g[neighbor] = new_g
-                    prev[neighbor] = current
-                    relax_payload = None
-                    if mode == "snapshot":
-                        relax_payload = {"distances": dict(g)}
-                    yield {
-                        "kind": "relax",
-                        "node": neighbor,
-                        "edge": (current, neighbor),
-                        "old_distance": old_g,
-                        "new_distance": new_g,
-                        "payload": relax_payload,
-                    }
+                    details = {"reason": "visited"}
+                elif neighbor in g and new_g >= g[neighbor]:
+                    details = {"reason": "worse"}
                 else:
-                    yield {
-                        "kind": "skip",
-                        "node": neighbor,
-                        "edge": (current, neighbor),
-                        "old_distance": g[neighbor],
-                        "new_distance": new_g,
-                        "payload": {"reason": "worse"},
-                    }
+                    kind = "relax"
+                    g[neighbor] = new_g
+                    heappush(queue, (new_g + h[neighbor], neighbor != target, h[neighbor], neighbor))
+                    details = None
+                    if mode == "snapshot":
+                        details = {"distances": {v: distance(v) for v in adjacency}}
+                yield {
+                    "kind": kind,
+                    "node": neighbor,
+                    "edge": (current, neighbor),
+                    "old_distance": old,
+                    "new_distance": _display(new_g, unit),
+                    "payload": details,
+                }
 
-        final_distance = g.get(target, float("inf"))
+        final_distance = distance(target)
         reason = "target_found" if final_distance < float("inf") else "unreachable"
         yield {
             "kind": "final",
@@ -186,27 +181,19 @@ class AStarAlgorithm(PathfindingAlgorithm):
             "payload": {"reason": reason, "heuristic_scale": scale},
         }
 
-    def _select_current(self, unvisited: set[str], g: dict[str, float],
-                        h, target: str | None) -> tuple[str | None, float]:
-        min_node = None
-        min_key = None  # (f = g + h, h, node_id)
-        for node in unvisited:
-            h_value = h(node)
-            key = (g[node] + h_value, h_value, node)
-            if min_key is None or key < min_key:
-                min_key = key
-                min_node = node
 
-        if min_node is None:
-            return None, float("inf")
+def _units(values: Iterable[float]) -> tuple[int, dict[float, int]]:
+    """Binary floats have power-of-two denominators, so the largest is a common denominator."""
+    ratios = {v: v.as_integer_ratio() for v in values}
+    unit = max((den for _, den in ratios.values()), default=1)
+    return unit, {v: num * (unit // den) for v, (num, den) in ratios.items()}
 
-        # Target-preferred tie-break: prefer the target when its f ties the minimum.
-        if target is not None and target in unvisited:
-            target_f = g[target] + h(target)
-            if target_f == min_key[0]:
-                return target, g[target]
 
-        return min_node, g[min_node]
+def _display(ticks: int, unit: int) -> float:
+    try:
+        return ticks / unit
+    except OverflowError:
+        return math.inf
 
 
 try:

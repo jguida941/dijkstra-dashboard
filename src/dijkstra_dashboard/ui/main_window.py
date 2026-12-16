@@ -553,8 +553,7 @@ class MainWindow(QMainWindow):
         algorithm_name = self.controls_panel.get_algorithm_name()
         # F5: clear the inspector BEFORE loading; the run header is written from
         # on_run_loaded once the controller emits meta.
-        self._header_written = False
-        self.inspector.clear_all()
+        self.reset_visualization()
         if not self.playback.load_run(
             graph, algorithm_name, {"start": start_node, "target": target_node}
         ):
@@ -605,6 +604,7 @@ class MainWindow(QMainWindow):
         self.playback.seek(value)
 
     def on_run_loaded(self, meta):
+        self.on_message_changed("")
         self.controls_panel.set_timeline(meta["total"])
 
         algorithm_name = meta["algorithm"]

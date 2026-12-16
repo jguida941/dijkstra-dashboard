@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dijkstra_dashboard.ui.formatting import format_distance as _fmt
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QAbstractItemView, QHeaderView, QTableWidget, QTableWidgetItem
@@ -16,20 +17,14 @@ FLASH_ALPHA = 130      # changed-cell flash
 FLASH_MS = 300
 
 
-def _fmt(value) -> str:
-    if value is None or value == INF:
-        return "∞"
-    if float(value).is_integer():
-        return str(int(value))
-    return f"{value:g}"
-
-
 def _distance_header(algorithm) -> str:
     return _DISTANCE_HEADERS.get(algorithm, "Distance")
 
 
 def _state_text(frame, node_id) -> str:
     """Mirror the node-precedence from the view design, as display text."""
+    if frame.out_of_range(node_id):
+        return "cost out of range"
     distance = frame.distances.get(node_id, INF)
     if frame.is_final and frame.path and node_id in frame.path:
         return "final"
@@ -104,7 +99,9 @@ class DistanceTable(QTableWidget):
             distance = frame.distances.get(node_id, INF)
             prev_id = frame.prev.get(node_id)
             prev_text = label_of(prev_id) if prev_id is not None else "—"
-            texts = (_fmt(distance), prev_text, _state_text(frame, node_id))
+            label = "overflow" if frame.out_of_range(node_id) else _fmt(distance)
+            texts = (label, prev_text, _state_text(frame, node_id))
+            self._ensure_item(row, 1).setToolTip(label)
             for offset, text in enumerate(texts):
                 col = offset + 1
                 self._ensure_item(row, col).setText(text)

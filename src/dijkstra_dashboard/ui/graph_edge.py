@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 
+from dijkstra_dashboard.ui.formatting import format_distance as _format_weight
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import (
     QBrush,
@@ -14,13 +15,6 @@ from PyQt6.QtGui import (
 from PyQt6.QtWidgets import QGraphicsItem, QGraphicsPathItem
 
 from dijkstra_dashboard.ui.theme import EDGE_STATE_ALIASES, EdgeStyle, current_theme, lerp_color
-
-
-def _format_weight(value):
-    """Trim integral floats for chip display: 5.0 → '5', 2.5 → '2.5'."""
-    if float(value).is_integer():
-        return str(int(value))
-    return f"{value:g}"
 
 
 class WeightChip(QGraphicsItem):
@@ -38,7 +32,8 @@ class WeightChip(QGraphicsItem):
         self._pill_rect: QRectF | None = None
         self._flash_color: str | None = None
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable, True)
-        self.setZValue(3)
+        # Keep long weight labels above the edge and below editable nodes.
+        self.setZValue(1.5)
 
     def set_flash(self, color: str | None) -> None:
         """Temporary label-color override (the travel effect passing by)."""

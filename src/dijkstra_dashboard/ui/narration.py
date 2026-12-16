@@ -7,7 +7,7 @@ write time (and re-resolved on theme switch), never baked in here.
 
 from __future__ import annotations
 
-INF = float("inf")
+from .formatting import format_distance as _fmt
 
 # F16: canonical display names — used by main_window when populating the
 # algorithm combo and everywhere a display name is shown; the goldens use them.
@@ -27,16 +27,9 @@ _SETTLED_WORD = {
 }
 
 
-def _fmt(value) -> str:
-    """Trim floats identically to graph_view.format_distance (duplicated to keep
-    this module free of the graph_view parcel)."""
-    if value is None:
-        return "∞"
-    if value == INF:
-        return "∞"
-    if float(value).is_integer():
-        return str(int(value))
-    return f"{value:g}"
+def _visit_value(value) -> str:
+    # A visit has a route even if its projected value exceeds float range.
+    return "overflow" if value == float("inf") else _fmt(value)
 
 
 def _display(algorithm) -> str:
@@ -56,8 +49,8 @@ def describe_step(step, label_of, algorithm):
         suffix = ""
         if "f" in payload and "h" in payload:
             # A* teaching payload: show the priority the selection used.
-            suffix = f", f={_fmt(payload['f'])}, h={_fmt(payload['h'])}"
-        return (f"Visit {label_of(node)} (d={_fmt(step.get('new_distance'))}{suffix}).", "accent")
+            suffix = f", f={_visit_value(payload['f'])}, h={_visit_value(payload['h'])}"
+        return (f"Visit {label_of(node)} (d={_visit_value(step.get('new_distance'))}{suffix}).", "accent")
 
     if kind == "relax":
         edge = step.get("edge")
@@ -68,6 +61,8 @@ def describe_step(step, label_of, algorithm):
         u, v = label_of(edge[0]), label_of(edge[1])
         new = _fmt(step.get("new_distance"))
         old = _fmt(step.get("old_distance"))
+        if new == old:
+            return (f"Relax {u}→{v}: lower cost at full precision → update, prev[{v}]={u}.", "success")
         return (f"Relax {u}→{v}: {new} < {old} → update, prev[{v}]={u}.", "success")
 
     if kind == "skip":
@@ -106,7 +101,7 @@ def run_header(meta, label_of) -> str:
         header = f"{display}: {label_of(start)} → {label_of(target)}"
 
     if "heuristic_scale" in meta:
-        header += f" · heuristic scale c={meta['heuristic_scale']:g}"
+        header += f" · heuristic scale c={_fmt(meta['heuristic_scale'])}"
 
     constraints = meta.get("constraints") or {}
     if constraints.get("ignores_weights"):
