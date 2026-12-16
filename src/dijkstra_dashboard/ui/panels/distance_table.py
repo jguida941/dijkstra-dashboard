@@ -101,6 +101,7 @@ class DistanceTable(QTableWidget):
             prev_text = label_of(prev_id) if prev_id is not None else "—"
             label = "overflow" if frame.out_of_range(node_id) else _fmt(distance)
             texts = (label, prev_text, _state_text(frame, node_id))
+            self._ensure_item(row, 1).setToolTip(label)
             for offset, text in enumerate(texts):
                 col = offset + 1
                 self._ensure_item(row, col).setText(text)

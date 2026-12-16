@@ -32,7 +32,8 @@ class WeightChip(QGraphicsItem):
         self._pill_rect: QRectF | None = None
         self._flash_color: str | None = None
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable, True)
-        self.setZValue(3)
+        # Keep long weight labels above the edge and below editable nodes.
+        self.setZValue(1.5)
 
     def set_flash(self, color: str | None) -> None:
         """Temporary label-color override (the travel effect passing by)."""
