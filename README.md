@@ -52,9 +52,9 @@ For a runtime-only install, use `python -m pip install -e .`. The installed app 
 
 ## Documentation
 
-- [Using the visualizer](docs/usage.md) covers playback, the inspector, editing shortcuts, graph generation, layouts, JSON files, PNG/SVG export, and Theme Studio.
-- [Algorithms and architecture](docs/algorithms-and-architecture.md) explains how each algorithm chooses a path and how the app turns its steps into a replayable visualization.
-- [Contributing](.github/CONTRIBUTING.md) — get maintainer approval on the issue before starting a patch.
+- [Using the visualizer](docs/usage.md): covers playback, the inspector, editing shortcuts, graph generation, layouts, JSON files, PNG/SVG export, and Theme Studio.
+- [Algorithms and architecture](docs/algorithms-and-architecture.md): explains how each algorithm chooses a path and how the app turns its steps into a replayable visualization.
+- [Contributing](.github/CONTRIBUTING.md): get maintainer approval on the issue before starting a patch.
 
 ## License
 
